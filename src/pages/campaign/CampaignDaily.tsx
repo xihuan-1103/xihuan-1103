@@ -197,6 +197,34 @@ export default function CampaignDaily() {
     toast(`已删除 ${r.date} 项目部「${r.dept}」的填报记录`, 'success');
   };
 
+  /* ===== 按项目查询：选择项目 → 顶部累计值 + 每日填报明细（仅有数据的日期） ===== */
+  const [queryOpen, setQueryOpen] = useState(false);
+  const [queryPid, setQueryPid] = useState('');
+
+  const openQuery = () => {
+    if (!queryPid) {
+      const first = projects.find(p => reports.some(r => r.lines.some(l => l.projectId === p.id)))
+        || projects[0];
+      setQueryPid(first ? first.id : '');
+    }
+    setQueryOpen(true);
+  };
+
+  /* 该项目的每日填报行（仅有数据的日期，按时间升序） */
+  const queryLines = useMemo(() => !queryPid ? [] : reports
+    .flatMap(r => r.lines.filter(l => l.projectId === queryPid)
+      .map(l => ({ date: r.date, filledAt: r.filledAt, line: l })))
+    .sort((a, b) => a.date.localeCompare(b.date)), [reports, queryPid]);
+
+  const queryP = projects.find(p => p.id === queryPid);
+  /* 顶部累计值（基准日完成量 + 填报累计 / 总累计） */
+  const qLines = queryLines.map(x => x.line);
+  const qSum = (key: 'disease' | 'overlay' | 'ultraThin', f: 'days' | 'crews' | 'qty' | 'tons') =>
+    r2(qLines.reduce((s, l) => s + (l[key][f] || 0), 0));
+  const qHot = r2(qLines.reduce((s, l) => s + (l.hotRecycleM2 || 0), 0));
+  const qVal = r2(qLines.reduce((s, l) => s + (l.dayValue || 0), 0));
+  const qNum = (v: number) => v ? fmtNum(r2(v)) : '—';
+
   /* ===== 渲染辅助 ===== */
   const numInput = 'w-14 px-1.5 py-1 rounded border border-slate-300 text-xs text-right focus:ring-1 focus:ring-orange-500 focus:border-orange-500 outline-none';
   const effCell = (v: number | null) =>
@@ -244,6 +272,9 @@ export default function CampaignDaily() {
         <div className="w-40">
           <Select value={deptFilter} onChange={setDeptFilter}
             options={depts.map(d => ({ value: d, label: `项目部：${d}` }))} placeholder="全部项目部" />
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <button className={M.button.ghost} onClick={openQuery}>按项目查询</button>
         </div>
       </SearchBar>
 
@@ -472,6 +503,164 @@ export default function CampaignDaily() {
         <div className="mt-2 text-xs text-slate-400">
           共 {form.lines.length} 行，其中已选项目 {form.lines.filter(l => l.projectId).length} 行；未选择项目的空行不会提交。
         </div>
+      </Modal>
+
+      {/* 按项目查询弹窗：顶部累计值 + 每日填报明细 */}
+      <Modal
+        open={queryOpen}
+        onClose={() => setQueryOpen(false)}
+        title="按项目查询 · 每日产值填报"
+        width="max-w-5xl"
+        footer={
+          <button className={M.button.primary} onClick={() => setQueryOpen(false)}>关闭</button>
+        }
+      >
+        {/* 项目选择 */}
+        <div className="flex flex-wrap items-center gap-3 mb-4">
+          <label className={`${M.label} mb-0`}>选择项目</label>
+          <div className="w-72">
+            <Select value={queryPid} onChange={setQueryPid}
+              options={projects.map(p => ({ value: p.id, label: p.shortName || p.name }))}
+              placeholder="请选择项目" />
+          </div>
+        </div>
+
+        {!queryP ? (
+          <div className="py-12 text-center text-sm text-slate-400">
+            {projects.length === 0 ? '暂无项目数据，请先在「基础信息配置」中维护项目' : '请选择要查询的项目'}
+          </div>
+        ) : (
+          <>
+            {/* 顶部：项目固定信息 + 累计值（基准日完成量 / 填报累计 / 总累计） */}
+            <div className="rounded-lg border border-slate-200 overflow-hidden mb-4">
+              <div className="bg-slate-50 border-b border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-800">
+                {queryP.name}
+                <span className="ml-3 text-xs font-normal text-slate-500">
+                  {queryP.region || '—'} · {queryP.dept || '—'} · {queryP.reporter || '—'}
+                </span>
+              </div>
+              <table className={M.table}>
+                <thead>
+                  <tr>
+                    <th className={M.th}>累计项</th>
+                    <th className={`${M.th} text-right`}>产值（万元）</th>
+                    <th className={`${M.th} text-right`}>病害（m²）</th>
+                    <th className={`${M.th} text-right`}>罩面（km）</th>
+                    <th className={`${M.th} text-right`}>超薄（km）</th>
+                    <th className={`${M.th} text-right`}>热再生（m²）</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className={M.td}>基准日完成量</td>
+                    <td className={`${M.td} text-right font-mono`}>{qNum(queryP.baseDoneValue || 0)}</td>
+                    <td className={`${M.td} text-right font-mono`}>{qNum(queryP.baseDoneDiseaseQty || 0)}</td>
+                    <td className={`${M.td} text-right font-mono`}>{qNum(queryP.baseDoneOverlayQty || 0)}</td>
+                    <td className={`${M.td} text-right font-mono`}>{qNum(queryP.baseDoneUltraThinQty || 0)}</td>
+                    <td className={`${M.td} text-right font-mono`}>{qNum(queryP.baseDoneHotRecycleQty || 0)}</td>
+                  </tr>
+                  <tr>
+                    <td className={M.td}>每日填报累计</td>
+                    <td className={`${M.td} text-right font-mono`}>{qNum(qVal)}</td>
+                    <td className={`${M.td} text-right font-mono`}>{qNum(qSum('disease', 'qty'))}</td>
+                    <td className={`${M.td} text-right font-mono`}>{qNum(qSum('overlay', 'qty'))}</td>
+                    <td className={`${M.td} text-right font-mono`}>{qNum(qSum('ultraThin', 'qty'))}</td>
+                    <td className={`${M.td} text-right font-mono`}>{qNum(qHot)}</td>
+                  </tr>
+                  <tr className="bg-amber-50/80 font-bold">
+                    <td className={M.td}>总累计</td>
+                    <td className={`${M.td} text-right font-mono text-orange-600`}>
+                      {qNum((queryP.baseDoneValue || 0) + qVal)}</td>
+                    <td className={`${M.td} text-right font-mono`}>
+                      {qNum((queryP.baseDoneDiseaseQty || 0) + qSum('disease', 'qty'))}</td>
+                    <td className={`${M.td} text-right font-mono`}>
+                      {qNum((queryP.baseDoneOverlayQty || 0) + qSum('overlay', 'qty'))}</td>
+                    <td className={`${M.td} text-right font-mono`}>
+                      {qNum((queryP.baseDoneUltraThinQty || 0) + qSum('ultraThin', 'qty'))}</td>
+                    <td className={`${M.td} text-right font-mono`}>
+                      {qNum((queryP.baseDoneHotRecycleQty || 0) + qHot)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            {/* 下方：每日填报明细（仅有数据的日期，按时间升序） */}
+            <div className="text-xs font-semibold text-slate-700 mb-1.5">
+              每日填报记录（按时间排序，{queryLines.length} 天）
+            </div>
+            <div className="border border-slate-200 rounded-lg overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className={M.table}>
+                  <thead>
+                    <tr>
+                      <th className={`${M.th} text-left`} rowSpan={2}>时间</th>
+                      <th className="bg-orange-50 text-orange-800 border-b border-slate-200 px-2 py-2 text-[12px] font-bold"
+                        colSpan={4}>病害</th>
+                      <th className="bg-orange-50 text-orange-800 border-b border-slate-200 px-2 py-2 text-[12px] font-bold"
+                        colSpan={4}>罩面</th>
+                      <th className="bg-orange-50 text-orange-800 border-b border-slate-200 px-2 py-2 text-[12px] font-bold"
+                        colSpan={4}>超薄</th>
+                      <th className={`${M.th} text-center`} rowSpan={2}>热再生<br />m²</th>
+                      <th className={`${M.th} text-center`} rowSpan={2}>当日产值<br />(万元)</th>
+                    </tr>
+                    <tr>
+                      {(['施工天数', '投入班组数', 'm²', '吨'] as const).map(t => (
+                        <th key={`d-${t}`} className={`${M.th} text-center whitespace-nowrap`}>{t}</th>))}
+                      {(['施工天数', '投入班组数', 'km', '吨'] as const).map(t => (
+                        <th key={`o-${t}`} className={`${M.th} text-center whitespace-nowrap`}>{t}</th>))}
+                      {(['施工天数', '投入班组数', 'km', '吨'] as const).map(t => (
+                        <th key={`u-${t}`} className={`${M.th} text-center whitespace-nowrap`}>{t}</th>))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {queryLines.length === 0 ? (
+                      <tr>
+                        <td className={`${M.td} text-center text-slate-400 py-10`} colSpan={14}>
+                          该项目暂无每日填报数据
+                        </td>
+                      </tr>
+                    ) : queryLines.map(({ date, filledAt, line }) => (
+                      <tr key={date} className="hover:bg-orange-50/30 transition">
+                        <td className={`${M.td} whitespace-nowrap font-medium`} title={filledAt ? `填报时间 ${filledAt}` : undefined}>
+                          {date}
+                        </td>
+                        {[line.disease, line.overlay, line.ultraThin].map((w, wi) => (
+                          <React.Fragment key={wi}>
+                            <td className={`${M.td} text-right font-mono`}>{w.days || '—'}</td>
+                            <td className={`${M.td} text-right font-mono`}>{w.crews || '—'}</td>
+                            <td className={`${M.td} text-right font-mono`}>{w.qty || '—'}</td>
+                            <td className={`${M.td} text-right font-mono`}>{w.tons || '—'}</td>
+                          </React.Fragment>
+                        ))}
+                        <td className={`${M.td} text-right font-mono`}>{line.hotRecycleM2 || '—'}</td>
+                        <td className={`${M.td} text-right font-mono font-bold`}>{line.dayValue || '—'}</td>
+                      </tr>
+                    ))}
+                    {/* 合计行 */}
+                    {queryLines.length > 0 && (
+                      <tr className="bg-amber-50/80 font-bold">
+                        <td className={M.td}>填报合计（{queryLines.length}天）</td>
+                        {(['disease', 'overlay', 'ultraThin'] as const).map(key => (
+                          <React.Fragment key={key}>
+                            <td className={`${M.td} text-right font-mono`}>{qSum(key, 'days') || '—'}</td>
+                            <td className={`${M.td} text-right font-mono`}>{qSum(key, 'crews') || '—'}</td>
+                            <td className={`${M.td} text-right font-mono`}>{qSum(key, 'qty') || '—'}</td>
+                            <td className={`${M.td} text-right font-mono`}>{qSum(key, 'tons') || '—'}</td>
+                          </React.Fragment>
+                        ))}
+                        <td className={`${M.td} text-right font-mono`}>{qHot || '—'}</td>
+                        <td className={`${M.td} text-right font-mono text-orange-600`}>{qVal || '—'}</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div className="mt-2 text-xs text-slate-400">
+              累计口径：基准日完成量（基础信息配置维护）+ 每日填报累计；列表仅展示该项目下有填报数据的日期。
+            </div>
+          </>
+        )}
       </Modal>
     </div>
   );

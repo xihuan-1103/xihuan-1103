@@ -50,6 +50,8 @@ import VehicleYearlyConsumption from './pages/equipment/VehicleYearlyConsumption
 import AdminVehicleLedger from './pages/equipment/AdminVehicleLedger';
 import VehicleCostLedger from './pages/equipment/VehicleCostLedger';
 import VehicleCostSummary from './pages/equipment/VehicleCostSummary';
+import CanteenManagement from './pages/equipment/CanteenManagement';
+import AdminDashboard from './pages/equipment/AdminDashboard';
 import SubContractConfirmation from './pages/subcontract/SubContractConfirmation';
 import SubContractPool from './pages/subcontract/SubContractPool';
 import SubContractInventory from './pages/subcontract/SubContractInventory';
@@ -70,6 +72,7 @@ import CampaignSummary from './pages/campaign/CampaignSummary';
 import CampaignDashboard from './pages/campaign/CampaignDashboard';
 import CampaignAlerts from './pages/campaign/CampaignAlerts';
 import CampaignPavementWeekly from './pages/campaign/CampaignPavementWeekly';
+import RoadMap from './pages/campaign/RoadMap';
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>(MOCK_PROJECTS);
@@ -175,6 +178,11 @@ export default function App() {
           <Route path="/equipment/assets/vehicle" element={<AdminVehicleLedger />} />
           <Route path="/equipment/assets/vehicle-cost" element={<VehicleCostLedger />} />
           <Route path="/equipment/assets/vehicle-summary" element={<VehicleCostSummary />} />
+          {/* 设备管理 - 食堂管理 */}
+          <Route path="/equipment/canteen/purchase" element={<CanteenManagement tab="purchase" />} />
+          <Route path="/equipment/canteen/profit-loss" element={<CanteenManagement tab="profit" />} />
+          {/* 行政管理 - 综合看板 */}
+          <Route path="/admin/dashboard" element={<AdminDashboard />} />
           {/* 计量应收 - 计量业务 */}
           <Route path="/measure/pool" element={<MeasurePool />} />
           <Route path="/measure/statement" element={<MeasureStatementManager />} />
@@ -194,6 +202,7 @@ export default function App() {
           <Route path="/campaign/dashboard" element={<CampaignDashboard />} />
           <Route path="/campaign/alerts" element={<CampaignAlerts />} />
           <Route path="/campaign/pavement-weekly" element={<CampaignPavementWeekly />} />
+          <Route path="/campaign/roadmap" element={<RoadMap />} />
           <Route path="*" element={<div className="p-8 text-center text-gray-500">页面开发中...</div>} />
         </Routes>
       </Layout>

@@ -4,8 +4,9 @@
  * 交互（参照路面专项周报）：
  *  - 选择月份 → 展示该月的每周计划数据（周卡片：周区间 / 计划合计 / 周末累计完成率）
  *  - 点击周卡片 → 该周的倒排计划填报表（行内填写「本周计划产值」即保存）
- *  - 时间选择上方折线图：全时间轴（基准日 → 末周）的每周计划产值（万元）与
- *    周末累计完成率（% 右轴）随时间变动，可切换单个项目或全部（合计）；本周竖线标识
+ *  - 时间选择上方折线图：按登录层级展示 —— 集团层级=各区域、区域中心层级=该区域下各项目部、
+ *    项目部层级=该项目部下各项目；每实体两条线：计划完成率（虚线）与实际完成率（实线）
+ *    随时间变化（实际 = 基准日工程量 + 每日填报产值累计）
  * 数据源：基础信息配置中维护的项目；周计划量按 项目×周 存储（weeklyPlans），
  * 完成率按全量周序累计（不受月份切换影响），与看板/晾晒/预警口径一致。
  * 周定义：上周五～本周四为一周；一周的起始日为几月，则本周属于几月；
@@ -13,15 +14,15 @@
  *         「往后新增一周」可手动延伸排期。
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Fragment, useEffect, useMemo, useState } from 'react';
 import {
-  ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend, ReferenceLine,
+  ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine,
 } from 'recharts';
 import { M, Select, TypePill, useToast, fmtNum } from './_shared';
 import type { CampaignProject, WeekSlot } from './types';
 import { WORK_TYPE_LABELS } from './types';
 import {
-  getProjects, setWeekPlan, planOf, upsertProject,
+  getProjects, getDailyReports, setWeekPlan, planOf, upsertProject,
   buildWeeks, baseDateOf, getExtraWeeks, setExtraWeeks, todayStr,
 } from './campaignStore';
 
@@ -36,6 +37,15 @@ const pct = (r: number | null) => r === null ? '—' : `${(r * 100).toFixed(1)}%
 /** 截至第 idx 周（含）的计划累计（含基准日工程量） */
 const cumThrough = (p: CampaignProject, weeks: WeekSlot[], idx: number) =>
   (p.baseDoneValue || 0) + weeks.slice(0, idx + 1).reduce((s, w) => s + planOf(p, w.key), 0);
+
+/* 折线图层级与配色（9 色调色板，对应九个区域） */
+type ChartLevel = 'group' | 'region' | 'dept';
+const CHART_LEVELS: { key: ChartLevel; label: string }[] = [
+  { key: 'group', label: '集团层级' },
+  { key: 'region', label: '区域中心层级' },
+  { key: 'dept', label: '项目部层级' },
+];
+const PALETTE = ['#f97316', '#0284c7', '#16a34a', '#a855f7', '#dc2626', '#0891b2', '#ca8a04', '#db2777', '#4f46e5'];
 
 export default function CampaignPlan() {
   const [version, setVersion] = useState(0);
@@ -120,24 +130,65 @@ export default function CampaignPlan() {
     };
   }, [rows, slot, allWeeks, allIdxMap]);
 
-  /* ===== 折线图：全时间轴的每周计划产值 + 周末累计完成率（随时间变动） ===== */
-  const [chartProject, setChartProject] = useState('');   // ''=全部（按当前筛选范围合计）
-  const chartScope = useMemo(() =>
-    chartProject ? projects.filter(p => p.id === chartProject) : rows,
-    [chartProject, projects, rows]);
-  const chartData = useMemo(() => {
-    const totalQty = chartScope.reduce((s, p) => s + (p.pavementTotalQty || 0), 0);
-    return allWeeks.map((w, i) => {
-      const plan = chartScope.reduce((s, p) => s + planOf(p, w.key), 0);
-      const cum = chartScope.reduce((s, p) => s + cumThrough(p, allWeeks, i), 0);
-      return {
-        label: w.label,
-        plan: plan ? r2(plan) : 0,
-        rate: totalQty > 0 ? +(cum / totalQty * 100).toFixed(1) : null,
-        cur: w.key === curWeekKey,
-      };
-    });
-  }, [allWeeks, chartScope, curWeekKey]);
+  /* ===== 折线图：按登录层级展示计划完成率 / 实际完成率随时间的变化 ===== */
+  const [chartLevel, setChartLevel] = useState<ChartLevel>('group');
+  const [chartRegion, setChartRegion] = useState('');
+  const [chartDept, setChartDept] = useState('');
+
+  const reports = useMemo(() => getDailyReports(), [version]);
+  /* 折线图实体口径：仅统计有路面专项总工程量的项目（与页面完成率口径一致） */
+  const pvProjects = useMemo(() => projects.filter(p => (p.pavementTotalQty || 0) > 0), [projects]);
+  const allRegionsC = useMemo(() =>
+    [...new Set(pvProjects.map(p => p.region || '未分配'))].sort((a, b) => a.localeCompare(b, 'zh')),
+    [pvProjects]);
+  const effRegion = chartRegion && allRegionsC.includes(chartRegion) ? chartRegion : allRegionsC[0];
+  const deptsOfRegion = useMemo(() =>
+    [...new Set(pvProjects.filter(p => (p.region || '未分配') === effRegion).map(p => p.dept || '未分配'))]
+      .sort((a, b) => a.localeCompare(b, 'zh')),
+    [pvProjects, effRegion]);
+  const allDeptsC = useMemo(() =>
+    [...new Set(pvProjects.map(p => p.dept || '未分配'))].sort((a, b) => a.localeCompare(b, 'zh')),
+    [pvProjects]);
+  const effDept = chartDept && allDeptsC.includes(chartDept) ? chartDept : allDeptsC[0];
+
+  /* 实体序列：集团=各区域 / 区域=该区域下各项目部 / 项目部=该项目部下各项目 */
+  const chartEntities = useMemo(() => {
+    if (chartLevel === 'group') {
+      return allRegionsC.map(r => ({
+        key: `R_${r}`, name: r, list: pvProjects.filter(p => (p.region || '未分配') === r),
+      }));
+    }
+    if (chartLevel === 'region') {
+      return deptsOfRegion.map(d => ({
+        key: `D_${d}`, name: d,
+        list: pvProjects.filter(p => (p.region || '未分配') === effRegion && (p.dept || '未分配') === d),
+      }));
+    }
+    return pvProjects.filter(p => (p.dept || '未分配') === effDept)
+      .map(p => ({ key: `P_${p.id}`, name: p.shortName || p.name, list: [p] }));
+  }, [chartLevel, allRegionsC, deptsOfRegion, effRegion, effDept, pvProjects]);
+
+  /** 某项目截至某日的实际累计（基准日工程量 + 每日填报产值累计） */
+  const actValOf = (p: CampaignProject, upto: string) =>
+    (p.baseDoneValue || 0) + reports
+      .filter(r => r.date <= upto)
+      .reduce((s, r) => s + r.lines.filter(l => l.projectId === p.id)
+        .reduce((x, l) => x + (l.dayValue || 0), 0), 0);
+
+  /* 图表数据：每周一行，各实体两列（计划完成率 / 实际完成率，%）；实际截至各周末（当前周截至今天） */
+  const chartData = useMemo(() => allWeeks.map((w, i) => {
+    const row: Record<string, number | string | null> = { label: w.label };
+    for (const e of chartEntities) {
+      const qty = e.list.reduce((s, p) => s + (p.pavementTotalQty || 0), 0);
+      row[`plan_${e.key}`] = qty > 0
+        ? +(e.list.reduce((s, p) => s + cumThrough(p, allWeeks, i), 0) / qty * 100).toFixed(1)
+        : null;
+      const upto = w.end < today ? w.end : today;
+      row[`act_${e.key}`] = (w.start > today || qty <= 0) ? null
+        : +(e.list.reduce((s, p) => s + actValOf(p, upto), 0) / qty * 100).toFixed(1);
+    }
+    return row;
+  }), [allWeeks, chartEntities, reports, today]);
 
   const numInput = 'w-24 px-1.5 py-1 rounded border border-slate-300 text-xs text-right font-mono focus:ring-1 focus:ring-orange-500 focus:border-orange-500 outline-none';
 
@@ -179,53 +230,74 @@ export default function CampaignPlan() {
         </div>
       ) : (
         <div>
-          {/* 折线图：计划产值与累计完成率随时间变动 */}
+          {/* 折线图：按登录层级展示计划完成率 / 实际完成率随时间变化 */}
           <div className="bg-white border border-slate-200 rounded-xl p-4 mb-4">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <div className="text-sm font-semibold text-slate-800">
-                计划产值与累计完成率走势
-                <span className="ml-2 text-xs font-normal text-slate-400">全时间轴（{allWeeks.length} 周），随周计划填报实时变动</span>
+                计划完成率 / 实际完成率走势
+                <span className="ml-2 text-xs font-normal text-slate-400">
+                  {chartLevel === 'group' ? '集团层级（各区域）' : chartLevel === 'region' ? `${effRegion} 区域（各项目部）` : `${effDept} 项目部（各项目）`}
+                  ，全时间轴（{allWeeks.length} 周）
+                </span>
               </div>
-              <div className="w-56">
-                <Select value={chartProject} onChange={setChartProject}
-                  options={[
-                    { value: '', label: `全部项目（合计，${rows.length} 个）` },
-                    ...projects.map(p => ({ value: p.id, label: p.shortName || p.name })),
-                  ]} />
+              <div className="flex items-center gap-2">
+                <Select value={chartLevel} onChange={v => setChartLevel(v as ChartLevel)}
+                  options={CHART_LEVELS.map(l => ({ value: l.key, label: l.label }))} className="!w-32" />
+                {chartLevel === 'region' && (
+                  <Select value={effRegion || ''} onChange={setChartRegion}
+                    options={allRegionsC.map(r => ({ value: r, label: r }))} className="!w-32" />
+                )}
+                {chartLevel === 'dept' && (
+                  <Select value={effDept || ''} onChange={setChartDept}
+                    options={allDeptsC.map(d => ({ value: d, label: d }))} className="!w-36" />
+                )}
               </div>
             </div>
-            <div style={{ height: 240 }}>
+            <div style={{ height: 260 }}>
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={chartData} margin={{ top: 6, right: 40, bottom: 4, left: 0 }}>
+                <LineChart data={chartData} margin={{ top: 6, right: 24, bottom: 4, left: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                   <XAxis dataKey="label" tick={{ fontSize: 9, fill: '#64748b' }}
                     interval={chartData.length > 16 ? 1 : 0}
                     angle={chartData.length > 16 ? -45 : 0}
                     height={chartData.length > 16 ? 44 : 24}
                     textAnchor={chartData.length > 16 ? 'end' : 'middle'} />
-                  <YAxis yAxisId="left" width={38} tick={{ fontSize: 10, fill: '#64748b' }}
-                    label={{ value: '万元', position: 'insideTopLeft', fontSize: 10, fill: '#94a3b8' }} />
-                  <YAxis yAxisId="right" orientation="right" domain={[0, 100]} width={38}
-                    tick={{ fontSize: 10, fill: '#64748b' }}
-                    tickFormatter={(v: number) => `${v}%`}
-                    label={{ value: '完成率', position: 'insideTopRight', fontSize: 10, fill: '#94a3b8' }} />
-                  <Tooltip formatter={(v: number | string, n: string) =>
-                    n === '计划产值' ? `${v} 万元` : `${v}%`}
+                  <YAxis domain={[0, 100]} width={40}
+                    tick={{ fontSize: 10, fill: '#64748b' }} tickFormatter={(v: number) => `${v}%`}
+                    label={{ value: '完成率', position: 'insideTopLeft', fontSize: 10, fill: '#94a3b8' }} />
+                  <Tooltip formatter={(v: number | string, n: string) => [`${v}%`, n]}
                     labelFormatter={(l: string) => `周 ${l}`} />
-                  <Legend wrapperStyle={{ fontSize: 11 }} />
                   {curWeekKey && (() => {
                     const cw = allWeeks.find(w => w.key === curWeekKey);
                     return cw ? (
-                      <ReferenceLine yAxisId="left" x={cw.label} stroke="#f97316"
+                      <ReferenceLine x={cw.label} stroke="#f97316"
                         strokeDasharray="4 3" label={{ value: '本周', fontSize: 10, fill: '#ea580c', position: 'top' }} />
                     ) : null;
                   })()}
-                  <Line yAxisId="left" type="monotone" dataKey="plan" name="每周计划产值" stroke="#f97316"
-                    strokeWidth={2} dot={{ r: 2 }} activeDot={{ r: 4 }} />
-                  <Line yAxisId="right" type="monotone" dataKey="rate" name="周末累计完成率" stroke="#0284c7"
-                    strokeWidth={2} dot={{ r: 2 }} activeDot={{ r: 4 }} connectNulls />
+                  {chartEntities.map((e, idx) => {
+                    const color = PALETTE[idx % PALETTE.length];
+                    return (
+                      <Fragment key={e.key}>
+                        <Line type="monotone" dataKey={`plan_${e.key}`} name={`${e.name}·计划`} stroke={color}
+                          strokeWidth={1.5} strokeDasharray="5 3" dot={false} activeDot={{ r: 3 }} isAnimationActive={false} />
+                        <Line type="monotone" dataKey={`act_${e.key}`} name={`${e.name}·实际`} stroke={color}
+                          strokeWidth={2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+                      </Fragment>
+                    );
+                  })}
                 </LineChart>
               </ResponsiveContainer>
+            </div>
+            {/* 自定义图例：实体色块 + 线型说明 */}
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+              {chartEntities.map((e, idx) => (
+                <span key={e.key} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-3 h-[3px] rounded-full inline-block"
+                    style={{ background: PALETTE[idx % PALETTE.length] }} />
+                  {e.name}
+                </span>
+              ))}
+              <span className="text-slate-400">虚线=计划完成率 · 实线=实际完成率（实际截至各周末，当前周截至今天；仅统计有总工程量的项目）</span>
             </div>
           </div>
 

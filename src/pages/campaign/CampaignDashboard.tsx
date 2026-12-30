@@ -80,6 +80,8 @@ export default function CampaignDashboard() {
   const today = todayStr();
   const [tab, setTab] = useState<'overview' | 'analysis'>(() =>
     (typeof window !== 'undefined' && window.location.hash === '#analysis') ? 'analysis' : 'overview');
+  /* 区域作战看板：当前选中区域（默认第一个区域） */
+  const [battleRegion, setBattleRegion] = useState('');
 
   /* ==================== 项目统计（全量） ==================== */
   const { projStats, curWeek } = useMemo(() => {
@@ -299,6 +301,9 @@ export default function CampaignDashboard() {
       };
     }).sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1));
   }, [projStats]);
+
+  /* 区域作战看板：当前区域（未选/失效时回退到第一个） */
+  const battle = regionStats.find(r => r.region === battleRegion) || regionStats[0];
 
   /* ==================== 作战总览：预警清单 ==================== */
   const alerts = useMemo(() =>
@@ -676,49 +681,108 @@ export default function CampaignDashboard() {
         </div>
       </div>
 
-      {/* ===== 区域作战看板 ===== */}
+      {/* ===== 区域作战看板（单卡片 · 区域切换） ===== */}
       <div className="mb-4">
         <div className="text-sm font-semibold text-slate-700 mb-2 flex items-center gap-2">
           <span className="inline-block w-1 h-4 bg-cyan-400 rounded" />区域作战看板
+          <span className="text-[11px] font-normal text-slate-500">（切换区域查看作战详情）</span>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-          {regionStats.map(rg => (
-            <div key={rg.region}
-              className={`bg-white rounded-xl p-4 border shadow-sm ${rg.hasGap ? 'border-orange-300' : 'border-slate-200'}`}>
-              <div className="flex items-center justify-between mb-2">
-                <span className="font-bold text-slate-900">{rg.region}</span>
-                {rg.hasGap
-                  ? <span className="text-[10px] px-2 py-0.5 rounded-full bg-orange-50 text-orange-600 border border-orange-200">⚠ 班组缺口</span>
-                  : <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-50 text-cyan-600 border border-cyan-200">正常</span>}
-              </div>
-              <div className="flex items-baseline gap-2 mb-1.5">
-                <span className="text-2xl font-bold text-cyan-600">{rg.rate !== null ? `${(rg.rate * 100).toFixed(1)}%` : '—'}</span>
-                <span className="text-[11px] text-slate-500">
-                  计划 {pct(rg.planRate)} · 偏差 <span className={devCls(rg.dev)}>{devPct(rg.dev)}</span>
-                </span>
+        <div className="bg-white border border-slate-200 shadow-sm rounded-xl p-4">
+          {/* 区域切换 Tab */}
+          <div className="flex flex-wrap gap-1.5 mb-4">
+            {regionStats.map(rg => (
+              <button key={rg.region} onClick={() => setBattleRegion(rg.region)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition whitespace-nowrap ${
+                  rg.region === battle?.region
+                    ? 'bg-cyan-500 border-cyan-500 text-white shadow-sm'
+                    : 'bg-white border-slate-200 text-slate-600 hover:border-cyan-300 hover:text-cyan-600'}`}>
+                {rg.region}
+                {rg.crewGap > 0 && (
+                  <span className={`ml-1 ${rg.region === battle?.region ? 'text-orange-100' : 'text-orange-500'}`}>⚠</span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          {!battle ? (
+            <div className="py-10 text-center text-sm text-slate-400">暂无区域数据</div>
+          ) : (
+            <>
+              {/* 区域概览 */}
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-slate-900">{battle.region}</span>
+                  <span className="text-[11px] text-slate-400">{battle.projectCount} 个项目</span>
+                  {battle.hasGap
+                    ? <span className="text-[10px] px-2 py-0.5 rounded-full bg-orange-50 text-orange-600 border border-orange-200">⚠ 班组缺口</span>
+                    : <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-50 text-cyan-600 border border-cyan-200">正常</span>}
+                </div>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-2xl font-bold text-cyan-600">{battle.rate !== null ? `${(battle.rate * 100).toFixed(1)}%` : '—'}</span>
+                  <span className="text-[11px] text-slate-500">
+                    计划 {pct(battle.planRate)} · 偏差 <span className={devCls(battle.dev)}>{devPct(battle.dev)}</span>
+                  </span>
+                </div>
               </div>
               <div className="h-2 bg-slate-100 rounded-full overflow-hidden mb-3">
                 <div className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-sky-400"
-                  style={{ width: `${Math.max(1, (rg.rate ?? 0) * 100)}%` }} />
+                  style={{ width: `${Math.max(1, (battle.rate ?? 0) * 100)}%` }} />
               </div>
-              <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-center mb-4">
                 <div className="bg-slate-50 rounded-lg py-1.5">
                   <div className="text-[10px] text-slate-500">剩余产值</div>
-                  <div className="text-xs font-semibold text-cyan-600">{fmt(rg.remainValue)}万</div>
+                  <div className="text-xs font-semibold text-cyan-600">{fmt(battle.remainValue)}万</div>
                 </div>
                 <div className="bg-slate-50 rounded-lg py-1.5">
                   <div className="text-[10px] text-slate-500">剩余工期</div>
-                  <div className="text-xs font-semibold text-slate-700">{rg.remainDays}天</div>
+                  <div className="text-xs font-semibold text-slate-700">{battle.remainDays}天</div>
                 </div>
                 <div className="bg-slate-50 rounded-lg py-1.5">
                   <div className="text-[10px] text-slate-500">班组缺</div>
-                  <div className={`text-xs font-semibold ${rg.crewGap > 0 ? 'text-orange-600' : 'text-emerald-600'}`}>
-                    {rg.crewGap > 0 ? `${rg.crewGap.toFixed(1)}个` : '无'}
+                  <div className={`text-xs font-semibold ${battle.crewGap > 0 ? 'text-orange-600' : 'text-emerald-600'}`}>
+                    {battle.crewGap > 0 ? `${battle.crewGap.toFixed(1)}个` : '无'}
                   </div>
                 </div>
+                <div className="bg-slate-50 rounded-lg py-1.5">
+                  <div className="text-[10px] text-slate-500">总金额</div>
+                  <div className="text-xs font-semibold text-slate-700">{fmt(battle.amount)}万</div>
+                </div>
               </div>
-            </div>
-          ))}
+
+              {/* 该区域项目明细 */}
+              <div className="border border-slate-200 rounded-lg overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 text-slate-500 text-[11px]">
+                      {['项目部 / 项目', '实际%', '计划%', '偏差', '剩余(万)', '班组缺余', '工期结束'].map(h => (
+                        <th key={h} className="px-3 py-2 border-b border-slate-200 whitespace-nowrap font-medium">{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {projStats.filter(x => x.p.region === battle.region).map(x => (
+                      <tr key={x.p.id} className="border-b border-slate-100 last:border-b-0 hover:bg-slate-50 transition">
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          <span className="text-slate-500">{x.p.dept}</span> -
+                          <span className="text-slate-900 font-medium">{x.p.shortName || x.p.name}</span>
+                        </td>
+                        <td className="px-3 py-2 font-mono text-cyan-600">{pct(x.rate)}</td>
+                        <td className="px-3 py-2 font-mono text-slate-600">{pct(x.planRate)}</td>
+                        <td className={`px-3 py-2 font-mono font-semibold ${devCls(x.dev)}`}>{devPct(x.dev)}</td>
+                        <td className="px-3 py-2 font-mono text-slate-700">{fmt(x.remainValue)}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          {x.crewGap > 0
+                            ? <span className="text-orange-600">缺{x.crewGap.toFixed(1)}个</span>
+                            : <span className="text-emerald-600">充足</span>}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-slate-400 whitespace-nowrap">{x.p.endDate || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
